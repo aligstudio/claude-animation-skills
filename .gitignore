@@ -11,3 +11,10 @@ __pycache__/
 skills/stick-figure/engine/template/seg/
 skills/stick-figure/engine/template/stills/
 skills/stick-figure/engine/template/silent.mp4
+
+# render outputs of example projects
+projects/*/node_modules
+projects/*/p?.mp4
+projects/*/silent.mp4
+projects/*/r?.log
+projects/*/audio/line_*.wav
