@@ -18,3 +18,4 @@ projects/*/p?.mp4
 projects/*/silent.mp4
 projects/*/r?.log
 projects/*/audio/line_*.wav
+projects/*/*.mp4
