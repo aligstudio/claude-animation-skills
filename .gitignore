@@ -19,3 +19,14 @@ projects/*/silent.mp4
 projects/*/r?.log
 projects/*/audio/line_*.wav
 projects/*/*.mp4
+
+# reel projects: intermediate audio, previews and render scratch
+projects/*/seg/
+projects/*/stills/
+projects/*/audio/vo_full.wav
+projects/*/audio/vo_el.mp3
+projects/*/audio/edge.mp3
+projects/*/audio/el_alignment.json
+projects/*/audio/mix.wav
+projects/*/ses-onizleme.mp3
+projects/*/onizleme-sahneler.jpg
