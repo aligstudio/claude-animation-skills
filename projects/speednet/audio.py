@@ -1,8 +1,9 @@
-"""SpeedNet promo: music + sound effects (no voiceover) -> audio/mix.wav
-Run from the project folder:  ../../kit/.venv/bin/python audio.py"""
+"""SpeedNet ad: the edited Pixabay track (music_edit.py) + a few sound effects -> audio/mix.wav
+Run from the project folder:  ../../kit/.venv/bin/python music_edit.py && ../../kit/.venv/bin/python audio.py
+Effect times are beats on the 120 BPM grid, the same b(n) the animation uses."""
 import numpy as np, soundfile as sf
 from scipy import signal
-SR, DUR = 44100, 20.0
+SR, DUR = 48000, 24.8
 N = int(DUR * SR); rng = np.random.default_rng(4)
 def T(n): return np.arange(n) / SR
 def nz(n): return rng.standard_normal(n)
@@ -40,59 +41,22 @@ def chime(f, dur=1.0):
 def riser(dur):
     n = int(dur * SR); t = T(n); f = 180 * 2 ** (t / dur * 3)
     return norm((saw(f, n) * .4 + bp(nz(n), 1000, 7000) * .6) * (t / dur) ** 2, .8)
-# ---- music, 124 bpm in A minor -> bright ----
-B = 60 / 124
-def kick(): n = int(.35 * SR); t = T(n); return np.sin(2 * np.pi * np.cumsum(50 * (1 + 3 * np.exp(-t * 35))) / SR) * np.exp(-t * 9)
-def hat(o=False): n = int((.16 if o else .05) * SR); return hp(nz(n), 7500) * np.exp(-T(n) * (20 if o else 90)) * .5
-def clap(): n = int(.2 * SR); t = T(n); return bp(nz(n), 900, 5000) * (np.exp(-t * 30) + .5 * np.exp(-np.maximum(0, t - .012) * 30) * (t > .012))
-def bass(m, dur):
-    n = int(dur * SR); t = T(n); x = saw(midi(m), n) * .6 + np.sin(2 * np.pi * midi(m) / 2 * t)
-    return lp(x, 300 + 1400 * np.exp(-t * 10).mean()) * np.minimum(1, t / .005) * np.exp(-t * 3)
-def pluck(m, dur=.22):
-    n = int(dur * SR); t = T(n); x = saw(midi(m) * 1.003, n) + saw(midi(m) * .997, n)
-    return lp(x, 2600) * np.exp(-t * 14) * np.minimum(1, t / .003) * .5
-def pad(ms, dur):
-    n = int(dur * SR); t = T(n); x = sum(saw(midi(m) * d, n) for m in ms for d in (.996, 1, 1.004))
-    return lp(x / (len(ms) * 3), 1500) * np.minimum(1, t / .3) * np.minimum(1, (dur - t) / .4)
-PROG = [(45, (69, 72, 76)), (41, (69, 72, 77)), (36, (67, 72, 76)), (43, (67, 71, 74))]   # Am F C G
-ARP = [0, 1, 2, 1, 2, 0, 1, 2]
-music = np.zeros(N)
-def groove(t0, t1, full=True):
-    t, i = t0, 0
-    while t < t1 - .01:
-        bar, beat = (i // 4) % 4, i % 4
-        root, ch = PROG[bar]
-        place(music, kick(), t, .9)
-        if full and beat in (1, 3): place(music, clap(), t, .35)
-        place(music, hat(), t + B / 2, .5); place(music, hat(), t + B / 4, .2) if full else None
-        place(music, bass(root, B / 2 * .9), t + B / 2, .55); place(music, bass(root, B / 2 * .9), t, .35)
-        for k in range(2): place(music, pluck(ch[ARP[(i * 2 + k) % 8]] + 12, B / 2), t + k * B / 2, .3 if full else .18)
-        if beat == 0: place(music, pad(ch, 4 * B), t, .22)
-        t += B; i += 1
-# intro (0-2.9): muffled, then it stalls like the frozen video
-intro = np.zeros(N); keep = music; music = intro
-groove(0, 2.9, full=False); music = keep
-intro = lp(intro, 900)
-stall = np.ones(N); i0, i1 = int(2.25 * SR), int(2.9 * SR); stall[i0:i1] = np.linspace(1, 0, i1 - i0) ** 2; stall[i1:] = 0
-music += intro * stall
-groove(2.92, 16.1, full=True)
-groove(16.15, 19.0, full=True)
-place(music, pad((69, 73, 76, 81), 1.0), 19.0, .4)   # bright A major ending
-place(music, kick(), 19.0, 1); place(music, bass(45, 1.0), 19.0, .6)
-for k, m in enumerate((81, 85, 88, 93)): place(music, chime(midi(m), 1.0), 19.0 + k * .06, .12)
+b = lambda n: .03 + n * .5
+music, msr = sf.read('audio/music_edit.wav'); assert msr == SR
+music = music.mean(1) if music.ndim > 1 else music
+music = np.pad(music, (0, max(0, N - len(music))))[:N]
 sfx = np.zeros(N)
-place(sfx, glitch(.55), 2.3, .35)
-place(sfx, whoosh(.35), 2.6, .5); place(sfx, impact(), 2.9, .8); place(sfx, shatter(), 2.9, .55)
-for tb in (5.2, 10, 13.5, 16): place(sfx, whoosh(.56), tb - .28, .55)
-for k in range(3): place(sfx, pop(600 + 150 * k), 3.9 + k * .1, .3)
-for k in range(4): place(sfx, pop(520 + 90 * k), 5.8 + k * .55, .45)
-place(sfx, riser(1.5), 10.5, .45); place(sfx, impact(), 12.0, .6); place(sfx, chime(1760, 1.2), 12.02, .25)
-for k in range(3): place(sfx, tick(), 14.0 + k * .5, .6); place(sfx, chime(1320 + 220 * k, .6), 14.02 + k * .5, .15)
-place(sfx, chime(2093, 1.0), 15.45, .3)
-place(sfx, whoosh(.6), 15.9, .5); place(sfx, impact(), 16.65, .7)
-for at, f in [(17.5, 700), (18.0, 820), (18.2, 900)]: place(sfx, pop(f), at, .35)
-mix = music * .55 + sfx * .7
-fo = int(.6 * SR); mix[-fo:] *= np.linspace(1, 0, fo)
-mix = np.tanh(mix / np.max(np.abs(mix)) * 1.3) * .9
+place(sfx, glitch(.45), b(6), .25)
+place(sfx, whoosh(.5), b(7) - .05, .5); place(sfx, shatter(), b(8), .5); place(sfx, impact(), b(8), .35)
+for n in (12, 28): place(sfx, whoosh(.5), b(n) - .25, .45)
+place(sfx, whoosh(.6, False), b(20) - .3, .35)
+for n in (13, 15, 17, 19): place(sfx, pop(560 + 40 * n), b(n), .22)
+place(sfx, impact(), b(26), .35); place(sfx, chime(1760, 1.2), b(26), .15)
+for n in (30, 32, 34): place(sfx, tick(), b(n), .4)
+place(sfx, chime(2093, 1.0), b(35), .18)
+place(sfx, impact(), b(40), .3); place(sfx, whoosh(.4), b(40) - .2, .35)
+for n in (41, 46): place(sfx, chime(2637, 1.0), b(n) + .1, .12)
+mix = music + sfx * .45
+mix = mix / np.max(np.abs(mix)) * .95
 sf.write('audio/mix.wav', np.stack([mix, mix], 1), SR)
 print('done', DUR, 'rms dB', round(20 * np.log10(np.sqrt(np.mean(mix ** 2))), 1))

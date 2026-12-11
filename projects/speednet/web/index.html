@@ -7,292 +7,359 @@ body{margin:0;background:#000}
 <canvas id="c"></canvas>
 <img id="logo" src="assets/speednet-logo.svg">
 <script>
-// ---------- SpeedNet: 20 s vertical promo, no voiceover ----------
-const W = 1080, H = 1920, FPS = 30, DUR = 20;
-const BLUE = '#29aae2', NAVY = '#0b1530', NAVY2 = '#132a5e', WHITE = '#ffffff', SOFT = '#b9cbe8';
-const canvas = document.getElementById('c'); canvas.width = W; canvas.height = H;
-const ctx = canvas.getContext('2d');
+// ---------- SpeedNet: 24.8 s vertical ad, cut to the music (120 BPM, a beat every 0.5 s, a bar every 2 s) ----------
+const W = 1080, H = 1920, FPS = 30, DUR = 24.8;
+const OFF = .03;                        // kick transients sit ~30 ms after the grid
+const b = n => OFF + n * .5;            // time of beat n
+const BLUE = '#29aae2', BLUE2 = '#1b6fb0', NAVY = '#0b1530', WHITE = '#ffffff', SOFT = '#b9cbe8';
+const HITS = [[b(8), 1], [b(26), .8], [b(40), 1], [b(46), .7]];   // drop, max speed, logo, last hit
+const CUTS = [[b(12), 'sweep'], [b(20), 'zoom'], [b(28), 'sweep'], [b(36), 'flash'], [b(40), 'flash']];
+
+const out = document.getElementById('c'); out.width = W; out.height = H; const octx = out.getContext('2d');
+const buf = document.createElement('canvas'); buf.width = W; buf.height = H; const ctx = buf.getContext('2d');
+const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tctx = tmp.getContext('2d');
+const small = document.createElement('canvas'); small.width = 270; small.height = 480; const sctx = small.getContext('2d');
 const LOGO = document.getElementById('logo'), LOGO_AR = 400.64 / 52.9;
 
 // ---- math ----
-const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
-const lerp = (a, b, k) => a + (b - a) * k;
+const clamp = (v, a = 0, z = 1) => Math.max(a, Math.min(z, v));
+const lerp = (a, z, k) => a + (z - a) * k;
 const P = (t, a, d) => clamp((t - a) / d);
 const ease = k => k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
 const easeOut = k => 1 - Math.pow(1 - k, 3);
+const easeOut5 = k => 1 - Math.pow(1 - k, 5);
 const easeIn = k => k * k * k;
 const backOut = k => { const c1 = 1.7, c3 = c1 + 1; return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); };
+const pulse = (t, t0, d) => t >= t0 && t < t0 + d ? 1 - (t - t0) / d : 0;
 const TAU = Math.PI * 2;
 function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 100000) / 100000; }; }
-const jitter = (t, a, seed = 0) => [a * Math.sin(t * 71 + seed), a * Math.cos(t * 53 + seed * 2)];
+function kickEnv(t) { if (t < b(8) || t > b(46) + .3) return 0; const u = ((t - OFF) % .5 + .5) % .5; return Math.exp(-u * 14); }
+function hitEnv(t) { let v = 0; for (const [h, a] of HITS) v = Math.max(v, pulse(t, h, .45) * a); return v; }
 
-// ---- drawing ----
-function rrect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
-function font(size) { ctx.font = `700 ${size}px Poppins`; }
-function txt(str, x, y, size, col = WHITE, align = 'center') { font(size); ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillStyle = col; ctx.fillText(str, x, y); }
-// headline word that slides up and fades in with k (0..1)
-function say(str, x, y, size, k, col = WHITE, align = 'center') {
+// ---- drawing helpers ----
+function rrect(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+function txt(str, x, y, size, col = WHITE, align = 'center', skew = 0) {
+  ctx.save(); ctx.translate(x, y); if (skew) ctx.transform(1, 0, -skew, 1, 0, 0);
+  ctx.font = `700 ${size}px Poppins`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillStyle = col; ctx.fillText(str, 0, 0); ctx.restore();
+}
+function textW(str, size) { ctx.font = `700 ${size}px Poppins`; return ctx.measureText(str).width; }
+// word revealed by a mask that slides up (kinetic type)
+function rise(str, x, y, size, k, col = WHITE, align = 'center', skew = .12) {
   if (k <= 0) return;
-  const e = easeOut(clamp(k));
-  ctx.save(); ctx.globalAlpha *= clamp(k * 1.6); ctx.translate(0, (1 - e) * 60);
-  txt(str, x, y, size, col, align); ctx.restore();
+  const e = easeOut5(clamp(k));
+  ctx.save(); ctx.beginPath(); ctx.rect(-50, y - size * .75, W + 100, size * 1.5); ctx.clip();
+  txt(str, x, y + (1 - e) * size * 1.2, size, col, align, skew); ctx.restore();
 }
-// brand chevron ">" (the logo's arrow), centre (x,y), height h
-function chevron(x, y, h, col, thick = .34) {
-  const w = h * .55;
-  ctx.beginPath(); ctx.moveTo(x - w / 2, y - h / 2); ctx.lineTo(x - w / 2 + w * thick * 1.4, y - h / 2); ctx.lineTo(x + w / 2, y);
-  ctx.lineTo(x - w / 2 + w * thick * 1.4, y + h / 2); ctx.lineTo(x - w / 2, y + h / 2); ctx.lineTo(x + w / 2 - w * thick * 1.4, y); ctx.closePath();
-  ctx.fillStyle = col; ctx.fill();
+// word in a solid highlight box that wipes in from the left
+function boxWord(str, x, y, size, k, bg = BLUE, col = WHITE) {
+  if (k <= 0) return;
+  const w = textW(str, size) + size * .7, h = size * 1.35, e = easeOut5(clamp(k * 1.4));
+  ctx.save(); ctx.translate(x, y); ctx.transform(1, 0, -.12, 1, 0, 0);
+  ctx.beginPath(); ctx.rect(-w / 2, -h / 2, w * e, h); ctx.fillStyle = bg; ctx.fill();
+  ctx.beginPath(); ctx.rect(-w / 2, -h / 2, w * e, h); ctx.clip();
+  ctx.font = `700 ${size}px Poppins`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = col; ctx.fillText(str, 0, size * .04);
+  ctx.restore();
 }
-function glow(x, y, r, col, a) {
+function chevron(c, x, y, h, col) {
+  const w = h * .55, th = .34;
+  c.beginPath(); c.moveTo(x - w / 2, y - h / 2); c.lineTo(x - w / 2 + w * th * 1.4, y - h / 2); c.lineTo(x + w / 2, y);
+  c.lineTo(x - w / 2 + w * th * 1.4, y + h / 2); c.lineTo(x - w / 2, y + h / 2); c.lineTo(x + w / 2 - w * th * 1.4, y); c.closePath();
+  c.fillStyle = col; c.fill();
+}
+function glow(x, y, r, rgb, a) {
   if (a <= 0) return;
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, col.replace('A', a)); g.addColorStop(1, col.replace('A', 0));
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`);
   ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
 }
+function flash(a, col = '255,255,255') { if (a <= 0) return; ctx.fillStyle = `rgba(${col},${clamp(a)})`; ctx.fillRect(0, 0, W, H); }
 
-// ---- background: deep navy with streaking speed lines (like the logo's) ----
-function background(t, speed = 1) {
-  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#081028'); g.addColorStop(.55, NAVY); g.addColorStop(1, '#0f2350');
+// ---- background: navy depth, light beams, bokeh, speed lines ----
+function background(t, speed = 1, tint = 0) {
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#060d24'); g.addColorStop(.55, '#0a1838'); g.addColorStop(1, '#102a5c');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  glow(540, 760, 900, 'rgba(41,170,226,A)', .16);
-  ctx.save(); ctx.strokeStyle = 'rgba(41,170,226,.07)'; ctx.lineWidth = 2;   // faint perspective grid
-  for (let i = -8; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(540 + i * 40, 1150); ctx.lineTo(540 + i * 420, 2000); ctx.stroke(); }
-  for (let j = 0; j < 9; j++) { const y = 1150 + Math.pow(j / 8, 1.8) * 850 + ((t * 120 * speed) % 60) * (j / 8); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  glow(540, 820, 1000, '41,170,226', .14 + tint * .2 + kickEnv(t) * .05);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';   // slow rotating beams
+  for (let i = 0; i < 5; i++) {
+    const a = -1.2 + i * .55 + Math.sin(t * .3 + i) * .08;
+    ctx.save(); ctx.translate(540, -200); ctx.rotate(a);
+    const lg = ctx.createLinearGradient(0, 0, 0, 2400); lg.addColorStop(0, 'rgba(41,170,226,.10)'); lg.addColorStop(1, 'rgba(41,170,226,0)');
+    ctx.fillStyle = lg; ctx.beginPath(); ctx.moveTo(-30, 0); ctx.lineTo(30, 0); ctx.lineTo(220, 2400); ctx.lineTo(-220, 2400); ctx.closePath(); ctx.fill(); ctx.restore();
+  }
   ctx.restore();
-  const R = rng(11);
-  for (let i = 0; i < 34; i++) {
-    const y = R() * H, len = 120 + R() * 380, v = (900 + R() * 1600) * speed, ph = R() * 4000, w = 2 + R() * 5;
+  const R = rng(23);   // bokeh particles drifting up
+  for (let i = 0; i < 26; i++) {
+    const x = R() * W, sp = 20 + R() * 60, y = H + 100 - ((t * sp + R() * 2200) % (H + 300)), r = 4 + R() * 16;
+    ctx.fillStyle = `rgba(${R() < .6 ? '41,170,226' : '255,255,255'},${.08 + R() * .15})`; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  }
+  ctx.save(); ctx.strokeStyle = 'rgba(41,170,226,.08)'; ctx.lineWidth = 2;   // perspective floor
+  for (let i = -8; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(540 + i * 40, 1180); ctx.lineTo(540 + i * 430, 2000); ctx.stroke(); }
+  for (let j = 0; j < 9; j++) { const y = 1180 + Math.pow(j / 8, 1.8) * 820 + ((t * 120 * speed) % 60) * (j / 8); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  ctx.restore();
+  const S = rng(11);   // speed lines like the logo's
+  for (let i = 0; i < 36; i++) {
+    const y = S() * H, len = 120 + S() * 420, v = (900 + S() * 1700) * speed, ph = S() * 4000, w = 2 + S() * 5;
     const x = W + 400 - ((t * v + ph) % (W + 900));
-    ctx.strokeStyle = R() < .5 ? `rgba(41,170,226,${.25 + R() * .3})` : `rgba(255,255,255,${.1 + R() * .2})`;
+    ctx.strokeStyle = S() < .5 ? `rgba(41,170,226,${.22 + S() * .3})` : `rgba(255,255,255,${.08 + S() * .18})`;
     ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y); ctx.stroke();
   }
 }
 
-// ---- scene 1-2: the video player ----
-function thumb(x, y, w, h, t, playing) {   // a little landscape "movie"
-  ctx.save(); rrect(x, y, w, h, 26); ctx.clip();
-  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#ff9a62'); g.addColorStop(.6, '#ffd59a'); g.addColorStop(1, '#ffe9c4');
-  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
-  const pan = playing ? t * 140 : 0;
-  ctx.fillStyle = '#ffeab0'; ctx.beginPath(); ctx.arc(x + w * .7, y + h * .42, 60, 0, TAU); ctx.fill();
+// ---- the video player ----
+function thumb(c, x, y, w, h, t, playing) {
+  c.save(); rrect(c, x, y, w, h, 26); c.clip();
+  const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#ff9a62'); g.addColorStop(.6, '#ffd59a'); g.addColorStop(1, '#ffe9c4');
+  c.fillStyle = g; c.fillRect(x, y, w, h);
+  const pan = playing ? t * 180 : 0;
+  c.fillStyle = '#ffeab0'; c.beginPath(); c.arc(x + w * .7, y + h * .42, 60, 0, TAU); c.fill();
   for (const [col, base, amp, f, sp] of [['#7a5aa8', .62, 70, .006, .3], ['#4b3f86', .74, 60, .009, .6], ['#2b2a5e', .88, 40, .013, 1]]) {
-    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y + h);
-    for (let i = 0; i <= w; i += 10) ctx.lineTo(x + i, y + h * base - Math.abs(Math.sin((i + pan * sp) * f)) * amp);
-    ctx.lineTo(x + w, y + h); ctx.closePath(); ctx.fill();
+    c.fillStyle = col; c.beginPath(); c.moveTo(x, y + h);
+    for (let i = 0; i <= w; i += 10) c.lineTo(x + i, y + h * base - Math.abs(Math.sin((i + pan * sp) * f)) * amp);
+    c.lineTo(x + w, y + h); c.closePath(); c.fill();
   }
-  ctx.restore();
+  if (playing) { c.globalCompositeOperation = 'lighter'; for (let i = 0; i < 6; i++) { const lx = x + ((i * 220 + t * 900) % (w + 300)) - 150; c.fillStyle = 'rgba(255,255,255,.12)'; c.fillRect(lx, y, 6, h); } c.globalCompositeOperation = 'source-over'; }
+  c.restore();
 }
-function player(cx, cy, t, mode, progress) {   // mode: 'stuck' | 'play'
+function player(c, cx, cy, t, mode, progress) {
   const w = 880, h = 540, x = cx - w / 2, y = cy - h / 2;
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 50; ctx.shadowOffsetY = 20;
-  rrect(x - 14, y - 14, w + 28, h + 120, 40); ctx.fillStyle = '#1a2b55'; ctx.fill(); ctx.restore();
-  thumb(x, y, w, h, t, mode === 'play');
+  c.save(); c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 60; c.shadowOffsetY = 24;
+  rrect(c, x - 14, y - 14, w + 28, h + 120, 40); c.fillStyle = '#16274f'; c.fill(); c.restore();
+  rrect(c, x - 14, y - 14, w + 28, h + 120, 40); c.lineWidth = 2; c.strokeStyle = 'rgba(255,255,255,.12)'; c.stroke();
+  thumb(c, x, y, w, h, t, mode === 'play');
   if (mode === 'stuck') {
-    rrect(x, y, w, h, 26); ctx.fillStyle = 'rgba(8,16,40,.55)'; ctx.fill();
-    for (let i = 0; i < 12; i++) {   // buffering spinner
-      const a = i / 12 * TAU + Math.floor(t * 12) / 12 * TAU;
-      ctx.fillStyle = `rgba(255,255,255,${.15 + .85 * (i / 11)})`;
-      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * 70, cy + Math.sin(a) * 70, 13, 0, TAU); ctx.fill();
-    }
-  } else {
-    rrect(x + 30, y + 30, 140, 64, 18); ctx.fillStyle = BLUE; ctx.fill(); txt('4K', x + 100, y + 63, 40);
-  }
-  const by = y + h + 52;   // controls bar
-  rrect(x + 30, by - 8, w - 60, 16, 8); ctx.fillStyle = 'rgba(255,255,255,.2)'; ctx.fill();
-  rrect(x + 30, by - 8, (w - 60) * progress, 16, 8); ctx.fillStyle = mode === 'play' ? BLUE : '#e8504a'; ctx.fill();
-  ctx.beginPath(); ctx.arc(x + 30 + (w - 60) * progress, by, 18, 0, TAU); ctx.fillStyle = WHITE; ctx.fill();
-}
-function shards(cx, cy, t, t0) {   // the stuck player breaks apart
-  const u = t - t0, R = rng(5);
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-    const sx = cx - 454 + i * 227, sy = cy - 284 + j * 175, w = 227, h = 175;
-    const vx = (i - 1.5) * 500 + (R() - .5) * 400, vy = (j - 1.5) * 380 - 300 + (R() - .5) * 300, spin = (R() - .5) * 6;
-    const dx = vx * u, dy = vy * u + 1400 * u * u;
-    ctx.save(); ctx.globalAlpha = clamp(1 - u * 1.6);
-    ctx.translate(sx + w / 2 + dx, sy + h / 2 + dy); ctx.rotate(spin * u); ctx.translate(-(sx + w / 2), -(sy + h / 2));
-    ctx.beginPath(); ctx.rect(sx, sy, w, h); ctx.clip();
-    player(cx, cy, t0, 'stuck', .18);
-    ctx.restore();
-  }
-}
-function scene1(t) {   // 0 - 3.2
-  background(t, .35);
-  const glitch = t > 2.3 && t < 2.9 ? jitter(t, 14) : [0, 0];
-  say('Film tam en güzel', 540, 360, 78, P(t, .2, .4));
-  say('yerinde...', 540, 460, 78, P(t, .5, .4));
-  if (t < 2.9) {
-    ctx.save(); ctx.translate(glitch[0], glitch[1]); player(540, 960, t, 'stuck', .18); ctx.restore();
-    const k = P(t, 1.3, .35);
-    if (k > 0) { ctx.save(); const s = backOut(k); ctx.translate(540, 1460); ctx.rotate(-.04); ctx.scale(s, s); rrect(-330, -70, 660, 140, 70); ctx.fillStyle = '#e8504a'; ctx.fill(); txt('donuyor mu?', 0, 4, 72); ctx.restore(); }
-  } else {
-    shards(540, 960, t, 2.9);
-  }
-  if (t > 2.75 && t < 3.25) {   // brand arrow blasts through
-    const u = easeIn(P(t, 2.75, .4)), x = lerp(-300, 1500, u);
-    for (let k = 0; k < 6; k++) { ctx.strokeStyle = `rgba(41,170,226,${.6 - k * .09})`; ctx.lineWidth = 16 - k * 2; ctx.beginPath(); ctx.moveTo(x - 200 - k * 140, 960 - 40 + k * 16); ctx.lineTo(x - 80, 960 - 40 + k * 16); ctx.stroke(); }
-    chevron(x, 960, 420, BLUE); chevron(x + 150, 960, 420, WHITE);
-  }
-  flash(pulse(t, 2.92, .25) * .7);
-}
-function scene2(t) {   // 3.2 - 5.2
-  background(t, 1.6);
-  const k = easeOut(P(t, 3.2, .35));
-  ctx.save(); ctx.translate(540, 1000); ctx.scale(lerp(.8, 1, k), lerp(.8, 1, k)); ctx.translate(-540, -1000);
-  player(540, 1000, t, 'play', clamp(.18 + (t - 3.2) * .35, 0, .95));
-  ctx.restore();
-  say('Donmadan', 540, 380, 110, P(t, 3.3, .35));
-  say('izleme garantisi', 540, 500, 76, P(t, 3.55, .35), BLUE);
-  for (let i = 0; i < 3; i++) { const a = P(t, 3.9 + i * .1, .3); if (a > 0) { ctx.save(); ctx.globalAlpha = a; chevron(380 + i * 120, 1560, 110, i === 2 ? WHITE : BLUE); ctx.restore(); } }
+    rrect(c, x, y, w, h, 26); c.fillStyle = 'rgba(8,16,40,.55)'; c.fill();
+    const spin = t < b(7) ? Math.floor(t * 12) : Math.floor(b(7) * 12);
+    for (let i = 0; i < 12; i++) { const a = (i + spin) / 12 * TAU; c.fillStyle = `rgba(255,255,255,${.15 + .85 * (i / 11)})`; c.beginPath(); c.arc(cx + Math.cos(a) * 70, cy + Math.sin(a) * 70, 13, 0, TAU); c.fill(); }
+  } else { rrect(c, x + 30, y + 30, 140, 64, 18); c.fillStyle = BLUE; c.fill(); c.font = '700 40px Poppins'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = WHITE; c.fillText('4K', x + 100, y + 64); }
+  const by = y + h + 52;
+  rrect(c, x + 30, by - 8, w - 60, 16, 8); c.fillStyle = 'rgba(255,255,255,.2)'; c.fill();
+  rrect(c, x + 30, by - 8, (w - 60) * progress, 16, 8); c.fillStyle = mode === 'play' ? BLUE : '#e8504a'; c.fill();
+  c.beginPath(); c.arc(x + 30 + (w - 60) * progress, by, 18, 0, TAU); c.fillStyle = WHITE; c.fill();
 }
 
-// ---- scene 3: why SpeedNet ----
+// ===== S1 hook (0 - 4): the film freezes =====
+function scene1(t) {
+  background(t, .3 - P(t, b(6), 1) * .25);
+  rise('Film tam', 540, 330, 92, P(t, b(0), .35));
+  rise('en güzel yerinde...', 540, 440, 74, P(t, b(1), .35), SOFT);
+  const sh = t > b(6) && t < b(8) ? [Math.sin(t * 90) * 10 * P(t, b(6), .5), Math.cos(t * 70) * 6] : [0, 0];
+  if (t < b(8)) {
+    ctx.save(); ctx.translate(sh[0], sh[1]); const z = 1 + t * .01; ctx.translate(540, 980); ctx.scale(z, z); ctx.translate(-540, -980);
+    player(ctx, 540, 980, t, 'stuck', .18); ctx.restore();
+    const k = P(t, b(4), .3);
+    if (k > 0) { ctx.save(); const s = backOut(k); ctx.translate(540 + sh[0], 1480); ctx.rotate(-.04); ctx.scale(s, s); rrect(ctx, -330, -72, 660, 144, 72); ctx.fillStyle = '#e8504a'; ctx.fill(); txt('donuyor mu?', 0, 4, 74, WHITE, 'center', .1); ctx.restore(); }
+    if (t > b(7)) {   // the brand arrow charges in on the last beat
+      const u = Math.pow(P(t, b(7) - .1, .6), 2), x = lerp(-420, 560, u);
+      for (let k = 0; k < 7; k++) { ctx.strokeStyle = `rgba(41,170,226,${.7 - k * .09})`; ctx.lineWidth = 18 - k * 2; ctx.beginPath(); ctx.moveTo(x - 260 - k * 160, 940 + k * 14); ctx.lineTo(x - 90, 940 + k * 14); ctx.stroke(); }
+      chevron(ctx, x, 980, 440, BLUE); chevron(ctx, x + 160, 980, 440, WHITE);
+    }
+  }
+}
+// ===== S2 promise (4 - 6): shatter on the drop, the film plays =====
+function shards(t, t0) {
+  const u = t - t0, R = rng(5);
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) {
+    const sx = 540 - 454 + i * 181.6, sy = 980 - 284 + j * 175, w = 181.6, h = 175;
+    const vx = (i - 2) * 700 + (R() - .5) * 500, vy = (j - 1.5) * 500 - 400 + (R() - .5) * 300, spin = (R() - .5) * 8;
+    ctx.save(); ctx.globalAlpha = clamp(1 - u * 2.2);
+    ctx.translate(sx + w / 2 + vx * u, sy + h / 2 + vy * u + 1800 * u * u); ctx.rotate(spin * u); ctx.scale(1 + u, 1 + u); ctx.translate(-(sx + w / 2), -(sy + h / 2));
+    ctx.beginPath(); ctx.rect(sx, sy, w, h); ctx.clip(); player(ctx, 540, 980, t0, 'stuck', .18); ctx.restore();
+  }
+}
+function scene2(t) {
+  background(t, 2.2, .4);
+  const k = easeOut5(P(t, b(8), .45)), z = lerp(1.35, 1, k);
+  ctx.save(); ctx.translate(540, 1080); ctx.scale(z, z); ctx.translate(-540, -1080);
+  player(ctx, 540, 1080, t, 'play', clamp(.18 + (t - 4) * .38, 0, .97)); ctx.restore();
+  shards(t, b(8));
+  rise('DONMADAN', 540, 340, 128, P(t, b(8), .3), WHITE, 'center', .14);
+  boxWord('İZLEME GARANTİSİ', 540, 490, 66, P(t, b(9), .3));
+  for (let i = 0; i < 3; i++) { const a = P(t, b(10) + i * .17, .2); if (a > 0) { ctx.save(); ctx.globalAlpha = a; chevron(ctx, 400 + i * 110, 1600, 100 * backOut(a), i === 2 ? WHITE : BLUE); ctx.restore(); } }
+}
+// ===== S3 why SpeedNet (6 - 10): one tile on every other beat =====
 function icon(kind, x, y, s, t) {
   ctx.save(); ctx.translate(x, y); ctx.strokeStyle = BLUE; ctx.fillStyle = BLUE; ctx.lineWidth = s * .1; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   if (kind === 'inf') {
     ctx.beginPath(); for (let i = 0; i <= 80; i++) { const a = i / 80 * TAU, d = 1 + Math.sin(a) ** 2; const px = s * .55 * Math.cos(a) / d, py = s * .55 * Math.sin(a) * Math.cos(a) / d; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke();
-    const a = t * 3, d = 1 + Math.sin(a) ** 2; ctx.beginPath(); ctx.arc(s * .55 * Math.cos(a) / d, s * .55 * Math.sin(a) * Math.cos(a) / d, s * .08, 0, TAU); ctx.fillStyle = WHITE; ctx.fill();
+    const a = t * 4, d = 1 + Math.sin(a) ** 2; ctx.beginPath(); ctx.arc(s * .55 * Math.cos(a) / d, s * .55 * Math.sin(a) * Math.cos(a) / d, s * .08, 0, TAU); ctx.fillStyle = WHITE; ctx.fill();
   } else if (kind === 'lock') {
     const open = clamp((Math.sin(t * 3) + 1) / 2 * 1.4);
-    rrect(-s * .34, -s * .08, s * .68, s * .5, s * .08); ctx.fill();
-    ctx.beginPath(); ctx.arc(0, -s * .08 - open * s * .14, s * .22, Math.PI, 0); ctx.lineTo(s * .22, -s * .08 - open * s * .14 + (open > .5 ? -s * .02 : s * .02)); ctx.moveTo(-s * .22, -s * .08 - open * s * .14); ctx.lineTo(-s * .22, -s * .08); ctx.stroke();
+    rrect(ctx, -s * .34, -s * .08, s * .68, s * .5, s * .08); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, -s * .08 - open * s * .14, s * .22, Math.PI, 0); ctx.moveTo(-s * .22, -s * .08 - open * s * .14); ctx.lineTo(-s * .22, -s * .08); ctx.stroke();
     ctx.beginPath(); ctx.arc(0, s * .14, s * .06, 0, TAU); ctx.fillStyle = NAVY; ctx.fill();
   } else if (kind === 'pad') {
-    rrect(-s * .5, -s * .24, s, s * .48, s * .24); ctx.stroke();
+    rrect(ctx, -s * .5, -s * .24, s, s * .48, s * .24); ctx.stroke();
     ctx.lineWidth = s * .08; ctx.beginPath(); ctx.moveTo(-s * .3, 0); ctx.lineTo(-s * .14, 0); ctx.moveTo(-s * .22, -s * .08); ctx.lineTo(-s * .22, s * .08); ctx.stroke();
     for (const [bx, by] of [[.2, -.06], [.3, .05]]) { ctx.beginPath(); ctx.arc(bx * s, by * s, s * .045 * (1 + .3 * Math.sin(t * 8 + bx * 9)), 0, TAU); ctx.fill(); }
   } else if (kind === 'head') {
     ctx.beginPath(); ctx.arc(0, 0, s * .36, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
-    rrect(-s * .46, -s * .06, s * .18, s * .32, s * .06); ctx.fill(); rrect(s * .28, -s * .06, s * .18, s * .32, s * .06); ctx.fill();
+    rrect(ctx, -s * .46, -s * .06, s * .18, s * .32, s * .06); ctx.fill(); rrect(ctx, s * .28, -s * .06, s * .18, s * .32, s * .06); ctx.fill();
     ctx.beginPath(); ctx.moveTo(s * .37, s * .26); ctx.quadraticCurveTo(s * .3, s * .44, s * .06, s * .44); ctx.stroke();
     ctx.beginPath(); ctx.arc(s * .02, s * .44, s * .06, 0, TAU); ctx.fill();
   }
   ctx.restore();
 }
 const TILES = [['inf', 'Limitsiz', 'Gerçek sınırsız internet'], ['lock', 'Taahhütsüz', 'Dilediğin zaman iptal et'], ['pad', 'Düşük ping', 'Oyunda yüksek performans'], ['head', '7/24 destek', 'Hızlı ve çözüm odaklı']];
-function scene3(t) {   // 5.2 - 10
-  background(t, .8);
-  say('Neden', 540, 330, 70, P(t, 5.3, .35), SOFT);
-  say('SpeedNet?', 540, 430, 104, P(t, 5.45, .35));
+function scene3(t) {
+  background(t, .9);
+  rise('Neden', 540, 300, 66, P(t, b(12), .3), SOFT);
+  rise('SpeedNet?', 540, 400, 112, P(t, b(12) + .1, .3), WHITE, 'center', .14);
   TILES.forEach(([kind, title, sub], i) => {
-    const k = P(t, 5.8 + i * .55, .45); if (k <= 0) return;
-    const cx = i % 2 ? 790 : 290, cy = i < 2 ? 800 : 1290, s = backOut(k);
+    const t0 = b(13 + i * 2), k = P(t, t0, .4); if (k <= 0) return;
+    const cx = i % 2 ? 790 : 290, cy = i < 2 ? 790 : 1280, s = backOut(k);
+    const lit = pulse(t, t0, .5);
     ctx.save(); ctx.translate(cx, cy + Math.sin(t * 2 + i) * 6); ctx.scale(s, s);
-    rrect(-230, -220, 460, 440, 44); ctx.fillStyle = 'rgba(255,255,255,.06)'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(41,170,226,.7)'; ctx.stroke();
-    glow(0, -70, 160, 'rgba(41,170,226,A)', .25);
+    ctx.shadowColor = `rgba(41,170,226,${.3 + lit * .6})`; ctx.shadowBlur = 30 + lit * 50;
+    rrect(ctx, -230, -220, 460, 440, 44); ctx.fillStyle = `rgba(20,45,95,${.75})`; ctx.fill(); ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 4 + lit * 6; ctx.strokeStyle = `rgba(41,170,226,${.7 + lit * .3})`; ctx.stroke();
+    glow(0, -70, 160, '41,170,226', .25 + lit * .3);
     icon(kind, 0, -70, 190, t);
-    txt(title, 0, 80, 56); txt(sub, 0, 150, 27, SOFT);
+    txt(title, 0, 80, 56, WHITE, 'center', .08); txt(sub, 0, 150, 27, SOFT);
     ctx.restore();
   });
 }
-
-// ---- scene 4: 1000 Mbps gauge ----
-function scene4(t) {   // 10 - 13.5
-  background(t, 1.2 + P(t, 10.4, 1.6) * 2);
-  say('Fiber hız', 540, 330, 104, P(t, 10.1, .35));
-  say("1000 Mbps'e kadar", 540, 445, 64, P(t, 10.3, .35), BLUE);
-  const cx = 540, cy = 1040, r = 380, a0 = Math.PI * .8, a1 = Math.PI * 2.2;
-  const v = clamp(easeOut(P(t, 10.5, 1.5)) * 1000 + Math.sin((t - 12) * 25) * 30 * pulse(t, 12, .6), 0, 1030);
-  const k = easeOut(P(t, 10.05, .4));
-  ctx.save(); ctx.globalAlpha = k;
+// ===== S4 fiber speed (10 - 14): the needle jumps on every beat, 1000 on the hit =====
+const STEPS = [[b(21), 150], [b(22), 300], [b(23), 450], [b(24), 600], [b(25), 800], [b(26), 1000]];
+function speedAt(t) {
+  let v = 0, prev = 0;
+  for (const [t0, val] of STEPS) { if (t >= t0) { const k = easeOut5(P(t, t0, .22)); v = prev + (val - prev) * k; } prev = t >= t0 ? val : prev; }
+  return v + (t > b(26) ? Math.sin((t - b(26)) * 30) * 25 * pulse(t, b(26), .6) : 0);
+}
+function scene4(t) {
+  const hit = pulse(t, b(26), .8);
+  background(t, 1 + P(t, b(21), 3) * 3, hit);
+  rise('Fiber hız', 540, 310, 112, P(t, b(20), .3), WHITE, 'center', .14);
+  boxWord("1000 Mbps'e kadar", 540, 445, 58, P(t, b(20) + .25, .3));
+  const cx = 540, cy = 1030, r = 380, a0 = Math.PI * .8, a1 = Math.PI * 2.2, v = clamp(speedAt(t), 0, 1030);
   ctx.lineCap = 'round'; ctx.lineWidth = 34; ctx.strokeStyle = 'rgba(255,255,255,.1)'; ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
   const av = a0 + (a1 - a0) * v / 1000;
-  const g = ctx.createLinearGradient(cx - r, 0, cx + r, 0); g.addColorStop(0, '#1b6fb0'); g.addColorStop(1, BLUE);
-  ctx.strokeStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, a0, Math.min(av, a1)); ctx.stroke();
+  const g = ctx.createLinearGradient(cx - r, 0, cx + r, 0); g.addColorStop(0, BLUE2); g.addColorStop(1, BLUE);
+  ctx.save(); ctx.shadowColor = BLUE; ctx.shadowBlur = 30 + hit * 60; ctx.strokeStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, a0, Math.min(av, a1)); ctx.stroke(); ctx.restore();
   for (let i = 0; i <= 10; i++) {
     const a = a0 + (a1 - a0) * i / 10, c = Math.cos(a), s = Math.sin(a);
     ctx.lineWidth = 6; ctx.strokeStyle = i * 100 <= v ? WHITE : 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.moveTo(cx + c * (r - 50), cy + s * (r - 50)); ctx.lineTo(cx + c * (r - 80), cy + s * (r - 80)); ctx.stroke();
     if (i % 2 === 0) txt(String(i * 100), cx + c * (r - 135), cy + s * (r - 135), 30, 'rgba(255,255,255,.7)');
   }
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(av);   // needle
-  ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(r - 70, 0); ctx.lineTo(0, 14); ctx.closePath(); ctx.fillStyle = WHITE; ctx.fill(); ctx.restore();
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(av); ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(r - 70, 0); ctx.lineTo(0, 14); ctx.closePath(); ctx.fillStyle = WHITE; ctx.fill(); ctx.restore();
   ctx.beginPath(); ctx.arc(cx, cy, 34, 0, TAU); ctx.fillStyle = BLUE; ctx.fill();
-  txt(String(Math.round(Math.min(v, 1000))), cx, cy + 360, 170); txt('Mbps', cx, cy + 475, 58, BLUE);
-  ctx.restore();
-  const hit = pulse(t, 12, .7);
-  if (hit > 0) {   // max speed reached: ring + sparks
-    ctx.save(); ctx.globalAlpha = hit; ctx.strokeStyle = BLUE; ctx.lineWidth = 10; ctx.beginPath(); ctx.arc(cx, cy, r + (1 - hit) * 220, 0, TAU); ctx.stroke(); ctx.restore();
-    const R = rng(3); for (let i = 0; i < 24; i++) { const a = R() * TAU, d = (1 - hit) * (200 + R() * 400); const ax = cx + Math.cos(a1) * r + Math.cos(a) * d, ay = cy + Math.sin(a1) * r + Math.sin(a) * d; ctx.globalAlpha = hit; ctx.fillStyle = R() < .5 ? BLUE : WHITE; ctx.beginPath(); ctx.arc(ax, ay, 7, 0, TAU); ctx.fill(); }
+  const ns = 1 + hit * .15;
+  ctx.save(); ctx.translate(cx, cy + 360); ctx.scale(ns, ns); txt(String(Math.round(Math.min(v, 1000))), 0, 0, 170, WHITE, 'center', .1); ctx.restore();
+  txt('Mbps', cx, cy + 475, 58, BLUE);
+  if (hit > 0) {
+    ctx.save(); ctx.globalAlpha = hit; ctx.strokeStyle = BLUE; ctx.lineWidth = 12; ctx.beginPath(); ctx.arc(cx, cy, r + (1 - hit) * 300, 0, TAU); ctx.stroke(); ctx.restore();
+    const R = rng(3); for (let i = 0; i < 30; i++) { const a = R() * TAU, d = (1 - hit) * (200 + R() * 500); ctx.globalAlpha = hit; ctx.fillStyle = R() < .5 ? BLUE : WHITE; ctx.beginPath(); ctx.arc(cx + Math.cos(a1) * r + Math.cos(a) * d, cy + Math.sin(a1) * r + Math.sin(a) * d, 8, 0, TAU); ctx.fill(); }
     ctx.globalAlpha = 1;
   }
 }
-
-// ---- scene 5: sign up in minutes ----
+// ===== S5 sign up in minutes (14 - 18): a tick on every other beat =====
 function check(x, y, k) {
   ctx.beginPath(); ctx.arc(x, y, 34, 0, TAU); ctx.fillStyle = k > 0 ? BLUE : 'rgba(255,255,255,.12)'; ctx.fill();
   if (k > 0) { const e = clamp(k * 1.5); ctx.strokeStyle = WHITE; ctx.lineWidth = 9; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(x - 15, y + 1);
     if (e < .4) ctx.lineTo(x - 15 + 10 * e / .4, y + 1 + 12 * e / .4); else { ctx.lineTo(x - 5, y + 13); ctx.lineTo(x - 5 + 22 * (e - .4) / .6, y + 13 - 26 * (e - .4) / .6); } ctx.stroke(); }
 }
-function scene5(t) {   // 13.5 - 16
-  background(t, .7);
-  say('Abone olmak', 540, 300, 84, P(t, 13.6, .35));
-  say('dakikalar sürer', 540, 400, 84, P(t, 13.75, .35), BLUE);
-  const k = easeOut(P(t, 13.6, .45)), cx = 540, cy = 1060 + (1 - k) * 300;
-  ctx.save(); ctx.globalAlpha = k;
-  ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 50; rrect(cx - 270, cy - 500, 540, 1000, 70); ctx.fillStyle = '#1c2d5c'; ctx.fill(); ctx.shadowColor = 'transparent';
-  rrect(cx - 245, cy - 475, 490, 950, 52); ctx.fillStyle = '#0a1431'; ctx.fill();
-  rrect(cx - 70, cy - 460, 140, 26, 13); ctx.fillStyle = '#1c2d5c'; ctx.fill();
+function scene5(t) {
+  background(t, .8);
+  rise('Abone olmak', 540, 290, 84, P(t, b(28), .3));
+  boxWord('dakikalar sürer', 540, 410, 70, P(t, b(29), .3));
+  const k = easeOut5(P(t, b(28), .6)), cx = 540, cy = 1060 + (1 - k) * 500, tilt = (1 - k) * .15 + Math.sin(t * 1.5) * .01;
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(tilt); ctx.translate(-cx, -cy);
+  ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 60; rrect(ctx, cx - 270, cy - 500, 540, 1000, 70); ctx.fillStyle = '#1c2d5c'; ctx.fill(); ctx.shadowColor = 'transparent';
+  rrect(ctx, cx - 245, cy - 475, 490, 950, 52); ctx.fillStyle = '#0a1431'; ctx.fill();
+  rrect(ctx, cx - 70, cy - 460, 140, 26, 13); ctx.fillStyle = '#1c2d5c'; ctx.fill();
   if (LOGO.complete) ctx.drawImage(LOGO, cx - 190, cy - 380, 380, 380 / LOGO_AR);
-  [['Altyapını sorgula', 14.0], ['Başvurunu yap', 14.5], ['e-Devlet ile onayla', 15.0]].forEach(([s, t0], i) => {
-    const y = cy - 190 + i * 150;
-    rrect(cx - 215, y - 60, 430, 120, 24); ctx.fillStyle = 'rgba(255,255,255,.05)'; ctx.fill();
+  [['Altyapını sorgula', b(30)], ['Başvurunu yap', b(32)], ['e-Devlet ile onayla', b(34)]].forEach(([s, t0], i) => {
+    const y = cy - 190 + i * 150, lit = pulse(t, t0, .4);
+    rrect(ctx, cx - 215, y - 60, 430, 120, 24); ctx.fillStyle = `rgba(41,170,226,${.06 + lit * .25})`; ctx.fill();
     check(cx - 155, y, P(t, t0, .3)); txt(s, cx - 100, y, 34, t >= t0 ? WHITE : SOFT, 'left');
   });
-  const d = P(t, 15.45, .3);
-  if (d > 0) { const s = backOut(d); ctx.save(); ctx.translate(cx, cy + 330); ctx.scale(s, s); rrect(-200, -60, 400, 120, 60); ctx.fillStyle = BLUE; ctx.fill(); txt("SpeedNet'lisin!", 0, 3, 40); ctx.restore(); }
+  const d = P(t, b(35), .3);
+  if (d > 0) { const s = backOut(d); ctx.save(); ctx.translate(cx, cy + 330); ctx.scale(s, s); rrect(ctx, -210, -60, 420, 120, 60); ctx.fillStyle = BLUE; ctx.fill(); txt("SpeedNet'lisin!", 0, 3, 42, WHITE, 'center', .08); ctx.restore(); }
   ctx.restore();
 }
-
-// ---- scene 6: logo and call to action ----
-function scene6(t) {   // 16 - 20
-  background(t, 2.2 - P(t, 16.2, 1.2) * 1.6);
-  const lw = 940, lh = lw / LOGO_AR, lx = 70, ly = 640;
-  const wipe = easeOut(P(t, 16.15, .55));
-  glow(540, ly + lh / 2, 700, 'rgba(41,170,226,A)', .35 * wipe);
-  if (wipe > 0 && LOGO.complete) {
-    ctx.save(); ctx.beginPath(); ctx.rect(lx - 40, ly - 60, (lw + 80) * wipe, lh + 120); ctx.clip();
-    const s = 1 + pulse(t, 16.7, .5) * .05; ctx.translate(540, ly + lh / 2); ctx.scale(s, s); ctx.translate(-540, -(ly + lh / 2));
-    ctx.drawImage(LOGO, lx, ly, lw, lh); ctx.restore();
-    if (wipe < 1) { const ex = lx + lw * wipe; ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(ex - 6, ly - 40, 12, lh + 80); }
+// ===== S6 word slams (18 - 20): one word per beat =====
+const SLAMS = [['LİMİTSİZ', BLUE, WHITE], ['TAAHHÜTSÜZ', WHITE, NAVY], ['KOTASIZ', NAVY, BLUE], ['ULTRA HIZLI', BLUE, WHITE]];
+function scene6(t) {
+  const i = clamp(Math.floor((t - b(36)) / .5), 0, 3), [word, bg, col] = SLAMS[i], u = (t - b(36 + i)) / .5;
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  if (bg === NAVY) background(t, 3);
+  ctx.save(); ctx.globalAlpha = .12; for (let k = -3; k <= 3; k++) chevron(ctx, 540 + k * 300 + u * 120, 960, 1400, col); ctx.restore();
+  const size = word.length > 9 ? 128 : 190, s = lerp(1.25, 1, easeOut5(clamp(u * 3))) + u * .05;
+  ctx.save(); ctx.translate(540, 960); ctx.scale(s, s); txt(word, 0, 0, size, col, 'center', .16); ctx.restore();
+}
+// ===== S7 logo and call to action (20 - 24.8) =====
+function scene7(t) {
+  const fade = P(t, 24.1, .6);
+  background(t, 2.4 - P(t, b(40), 1) * 1.9, .3);
+  const lw = 940, lh = lw / LOGO_AR, lx = 70, ly = 620;
+  const k = easeOut5(P(t, b(40), .5)), s = lerp(1.6, 1, k) * (1 + pulse(t, b(46), .5) * .06);
+  glow(540, ly + lh / 2, 760, '41,170,226', .3 * k + pulse(t, b(46), .6) * .3);
+  if (LOGO.complete) {
+    ctx.save(); ctx.globalAlpha = clamp(k * 2); ctx.translate(540, ly + lh / 2); ctx.scale(s, s); ctx.translate(-540, -(ly + lh / 2));
+    ctx.drawImage(LOGO, lx, ly, lw, lh);
+    for (const [ts, w] of [[b(41), 120], [b(46), 200]]) {   // light sweeps across the logo
+      const u = P(t, ts, .6); if (u <= 0 || u >= 1) continue;
+      tctx.setTransform(1, 0, 0, 1, 0, 0); tctx.clearRect(0, 0, W, H); tctx.drawImage(LOGO, lx, ly, lw, lh); tctx.globalCompositeOperation = 'source-in';
+      const sx = lerp(lx - 300, lx + lw + 300, ease(u)), g = tctx.createLinearGradient(sx - w, 0, sx + w, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      tctx.fillStyle = g; tctx.fillRect(0, 0, W, H); tctx.globalCompositeOperation = 'source-over';
+      ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(tmp, 0, 0); ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.restore();
   }
-  say('Limitsiz ve Taahhütsüz', 540, 930, 64, P(t, 16.9, .4));
-  say('İnternet', 540, 1020, 64, P(t, 17.05, .4), BLUE);
-  const c = P(t, 17.5, .4);
-  if (c > 0) { const s = backOut(c) * (1 + Math.sin(t * 6) * .015 * (t > 18 ? 1 : 0)); ctx.save(); ctx.translate(540, 1230); ctx.scale(s, s);
-    ctx.shadowColor = 'rgba(41,170,226,.6)'; ctx.shadowBlur = 40; rrect(-280, -70, 560, 140, 70); ctx.fillStyle = BLUE; ctx.fill(); ctx.shadowColor = 'transparent';
-    txt('Hemen Başvur', -30, 4, 56); chevron(205, 2, 60, WHITE); ctx.restore(); }
-  say('0850 471 04 44', 540, 1420, 70, P(t, 18.0, .4));
-  say('speednet.com.tr', 540, 1510, 40, P(t, 18.2, .4), SOFT);
-  flash(pulse(t, 16.65, .3) * .5);
+  rise('Limitsiz ve Taahhütsüz', 540, 930, 64, P(t, b(42), .3));
+  rise('İnternet', 540, 1020, 64, P(t, b(42) + .12, .3), BLUE);
+  const c = P(t, b(43), .35);
+  if (c > 0) { const sc = backOut(c) * (1 + kickEnv(t) * .03); ctx.save(); ctx.translate(540, 1230); ctx.scale(sc, sc);
+    ctx.shadowColor = 'rgba(41,170,226,.7)'; ctx.shadowBlur = 50; rrect(ctx, -290, -72, 580, 144, 72); ctx.fillStyle = BLUE; ctx.fill(); ctx.shadowColor = 'transparent';
+    txt('Hemen Başvur', -30, 4, 58, WHITE, 'center', .08); chevron(ctx, 215, 2, 62, WHITE); ctx.restore(); }
+  rise('0850 471 04 44', 540, 1420, 72, P(t, b(44), .3), WHITE, 'center', .08);
+  rise('speednet.com.tr', 540, 1510, 40, P(t, b(45), .3), SOFT, 'center', 0);
+  flash(fade, '6,13,36');
 }
 
-// ---- transitions: a brand chevron sweeps across ----
-function sweep(t, tb) {
-  const u = (t - (tb - .28)) / .56; if (u <= 0 || u >= 1) return;
+// ---- transitions ----
+function sweep(c, t, tb) {
+  const u = (t - (tb - .25)) / .5; if (u <= 0 || u >= 1) return;
   const x = lerp(-1700, 1500, ease(u));
-  ctx.save();
-  for (const [dx, col] of [[0, BLUE], [-260, '#1b6fb0'], [180, WHITE]]) {
-    const X = x + dx; ctx.beginPath(); ctx.moveTo(X - 1400, -100); ctx.lineTo(X, -100); ctx.lineTo(X + 520, H / 2); ctx.lineTo(X, H + 100); ctx.lineTo(X - 1400, H + 100); ctx.lineTo(X - 880, H / 2); ctx.closePath();
-    ctx.fillStyle = col; ctx.globalAlpha = col === WHITE ? .9 : 1; ctx.fill();
-    if (col === WHITE) break;
+  for (const [dx, col] of [[-260, BLUE2], [0, BLUE], [180, WHITE]]) {
+    const X = x + dx; c.beginPath(); c.moveTo(X - 1400, -100); c.lineTo(X, -100); c.lineTo(X + 520, H / 2); c.lineTo(X, H + 100); c.lineTo(X - 1400, H + 100); c.lineTo(X - 880, H / 2); c.closePath();
+    c.globalAlpha = col === WHITE ? .9 : 1; c.fillStyle = col; c.fill();
   }
-  ctx.restore();
+  c.globalAlpha = 1;
 }
-function pulse(t, t0, d) { return t >= t0 && t < t0 + d ? 1 - (t - t0) / d : 0; }
-function flash(a) { if (a <= 0) return; ctx.fillStyle = `rgba(255,255,255,${a})`; ctx.fillRect(0, 0, W, H); }
+const SCENES = [[0, b(8), scene1], [b(8), b(12), scene2], [b(12), b(20), scene3], [b(20), b(28), scene4], [b(28), b(36), scene5], [b(36), b(40), scene6], [b(40), DUR + 1, scene7]];
 
-const SCENES = [[0, 3.2, scene1], [3.2, 5.2, scene2], [5.2, 10, scene3], [10, 13.5, scene4], [13.5, 16, scene5], [16, DUR, scene6]];
-const CUTS = [5.2, 10, 13.5, 16];
+// ---- frame: scene -> post (beat pump, hit shake + RGB split, zoom blur, bloom, grain) ----
+const grains = []; for (let k = 0; k < 4; k++) { const g = document.createElement('canvas'); g.width = g.height = 256; const gc = g.getContext('2d'); const id = gc.createImageData(256, 256); const R = rng(k + 3); for (let i = 0; i < id.data.length; i += 4) { const v = 128 + (R() - .5) * 120; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255; } gc.putImageData(id, 0, 0); grains.push(g); }
 function renderFrame(f) {
   const t = f / FPS;
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   const s = SCENES.find(s => t >= s[0] && t < s[1]) || SCENES[SCENES.length - 1];
   ctx.save(); s[2](t); ctx.restore();
-  for (const tb of CUTS) sweep(t, tb);
-  const v = ctx.createRadialGradient(540, 960, 600, 540, 960, 1250); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,10,.35)');
-  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
-  if (t > DUR - .4) flash(0);
+  for (const [tb, kind] of CUTS) if (kind === 'sweep') sweep(ctx, t, tb);
+  flash(pulse(t, b(8), .2) * .55); flash(pulse(t, b(36), .1) * .4); flash(pulse(t, b(40), .22) * .6); flash(pulse(t, b(26), .15) * .35);
+  // post
+  const hit = hitEnv(t), kick = kickEnv(t);
+  let zb = 0; for (const [tb, kind] of CUTS) if (kind === 'zoom') zb = Math.max(zb, pulse(Math.abs(t - tb) + tb, tb, .3));
+  const z = 1 + kick * .014 + hit * .04 + zb * .25, sh = hit * 22;
+  const ox = Math.sin(t * 83) * sh, oy = Math.cos(t * 67) * sh;
+  octx.setTransform(1, 0, 0, 1, 0, 0); octx.globalAlpha = 1; octx.globalCompositeOperation = 'source-over';
+  octx.fillStyle = '#000'; octx.fillRect(0, 0, W, H);
+  const draw = (sc, dx = 0) => { octx.save(); octx.translate(540 + ox + dx, 960 + oy); octx.scale(sc, sc); octx.drawImage(buf, -540, -960); octx.restore(); };
+  if (hit > .05) {   // RGB split
+    for (const [col, dx] of [['#ff0000', -hit * 16], ['#00ffff', hit * 16]]) {
+      tctx.setTransform(1, 0, 0, 1, 0, 0); tctx.globalCompositeOperation = 'source-over'; tctx.drawImage(buf, 0, 0);
+      tctx.globalCompositeOperation = 'multiply'; tctx.fillStyle = col; tctx.fillRect(0, 0, W, H); tctx.globalCompositeOperation = 'source-over';
+      octx.save(); octx.globalCompositeOperation = 'lighter'; octx.translate(540 + ox + dx, 960 + oy); octx.scale(z, z); octx.drawImage(tmp, -540, -960); octx.restore();
+    }
+  } else draw(z);
+  if (zb > .02) { octx.save(); for (let i = 1; i <= 5; i++) { octx.globalAlpha = .09 * zb; octx.translate(540, 960); octx.scale(1 + .025 * i * zb, 1 + .025 * i * zb); octx.translate(-540, -960); octx.drawImage(out, 0, 0); } octx.restore(); }
+  // bloom from a quarter-size copy
+  sctx.filter = 'blur(6px)'; sctx.clearRect(0, 0, 270, 480); sctx.drawImage(out, 0, 0, 270, 480); sctx.filter = 'none';
+  octx.save(); octx.globalCompositeOperation = 'screen'; octx.globalAlpha = .14 + hit * .18; octx.drawImage(small, 0, 0, W, H); octx.restore();
+  const v = octx.createRadialGradient(540, 960, 620, 540, 960, 1250); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,12,.38)'); octx.fillStyle = v; octx.fillRect(0, 0, W, H);
+  octx.save(); octx.globalCompositeOperation = 'overlay'; octx.globalAlpha = .06; octx.fillStyle = octx.createPattern(grains[f % 4], 'repeat'); octx.translate((f * 37) % 256, (f * 91) % 256); octx.fillRect(-256, -256, W + 512, H + 512); octx.restore();
 }
-window.renderFrame = renderFrame; window.TOTAL_FRAMES = DUR * FPS; window.DUR = DUR;
-window.SHOT_SPANS = [[0, 5.2], [5.2, 10], [10, 13.5], [13.5, 16], [16, DUR]];
-window.grab = (q = .93) => canvas.toDataURL('image/jpeg', q);
+window.renderFrame = renderFrame; window.TOTAL_FRAMES = Math.round(DUR * FPS); window.DUR = DUR;
+window.SHOT_SPANS = SCENES.map(s => [s[0], Math.min(s[1], DUR)]);
+window.grab = (q = .93) => out.toDataURL('image/jpeg', q);
 </script></body></html>
